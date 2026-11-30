@@ -26,4 +26,3 @@ function shutdown(signal) {
 // Handle termination signals
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
-
