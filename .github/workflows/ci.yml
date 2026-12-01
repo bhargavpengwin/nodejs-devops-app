@@ -19,7 +19,7 @@ jobs:
   application-validation:
     name: Application Validation
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
 
     steps:
       - name: Checkout source code
@@ -69,6 +69,150 @@ jobs:
       - name: Execute automated API tests
         run: npm test
 
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Generate Docker image tag
+        id: image
+        run: |
+          IMAGE_TAG="nodejs-devops-app:sha-${GITHUB_SHA}"
+          echo "tag=$IMAGE_TAG" >> "$GITHUB_OUTPUT"
+          echo "Docker image tag: $IMAGE_TAG"
+
+      - name: Build Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: ${{ steps.image.outputs.tag }}
+          labels: |
+            org.opencontainers.image.title=nodejs-devops-app
+            org.opencontainers.image.version=1.0.0
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Validate Docker image metadata
+        env:
+          IMAGE_TAG: ${{ steps.image.outputs.tag }}
+        run: |
+          docker image ls "$IMAGE_TAG"
+
+          IMAGE_OS=$(docker image inspect \
+            --format '{{.Os}}' "$IMAGE_TAG")
+
+          IMAGE_ARCH=$(docker image inspect \
+            --format '{{.Architecture}}' "$IMAGE_TAG")
+
+          IMAGE_USER=$(docker image inspect \
+            --format '{{.Config.User}}' "$IMAGE_TAG")
+
+          IMAGE_REVISION=$(docker image inspect \
+            --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
+            "$IMAGE_TAG")
+
+          echo "Operating system: $IMAGE_OS"
+          echo "Architecture: $IMAGE_ARCH"
+          echo "Container user: $IMAGE_USER"
+          echo "Source revision: $IMAGE_REVISION"
+
+          test "$IMAGE_OS" = "linux"
+          test "$IMAGE_ARCH" = "amd64"
+          test "$IMAGE_USER" = "node"
+          test "$IMAGE_REVISION" = "$GITHUB_SHA"
+
+          echo "Docker image metadata validation successful"
+
+      - name: Start temporary validation container
+        env:
+          IMAGE_TAG: ${{ steps.image.outputs.tag }}
+        run: |
+          docker run -d \
+            --name nodejs-ci-validation \
+            --memory=512m \
+            --cpus=0.5 \
+            --security-opt=no-new-privileges:true \
+            --cap-drop=ALL \
+            -e APP_ENV=ci \
+            "$IMAGE_TAG"
+
+      - name: Wait for container health
+        run: |
+          for attempt in $(seq 1 24); do
+            STATUS=$(docker inspect \
+              --format '{{.State.Health.Status}}' \
+              nodejs-ci-validation)
+
+            echo "Attempt $attempt: $STATUS"
+
+            if [ "$STATUS" = "healthy" ]; then
+              echo "Container health validation successful"
+              exit 0
+            fi
+
+            sleep 5
+          done
+
+          echo "Container did not become healthy"
+          docker logs nodejs-ci-validation
+          exit 1
+
+      - name: Verify non-root container execution
+        run: |
+          USER_ID=$(docker exec nodejs-ci-validation id -u)
+
+          echo "Container user ID: $USER_ID"
+
+          test "$USER_ID" -gt 0
+
+          echo "Non-root execution verified"
+
+      - name: Validate application health endpoint
+        run: |
+          docker exec nodejs-ci-validation node -e '
+            fetch("http://127.0.0.1:3000/health")
+              .then(async response => {
+                const data = await response.json();
+                console.log(JSON.stringify(data));
+
+                if (!response.ok || data.status !== "healthy") {
+                  process.exit(1);
+                }
+              })
+              .catch(error => {
+                console.error(error);
+                process.exit(1);
+              });
+          '
+
+      - name: Validate graceful shutdown
+        run: |
+          docker stop -t 15 nodejs-ci-validation
+
+          docker logs nodejs-ci-validation
+
+          EXIT_CODE=$(docker inspect \
+            --format '{{.State.ExitCode}}' \
+            nodejs-ci-validation)
+
+          test "$EXIT_CODE" -eq 0
+
+          docker logs nodejs-ci-validation 2>&1 |
+            grep -F "Application stopped successfully"
+
+          echo "Graceful shutdown validation successful"
+
+      - name: Clean up temporary validation container
+        if: always()
+        run: |
+          if docker container inspect nodejs-ci-validation >/dev/null 2>&1; then
+            docker rm -f nodejs-ci-validation
+          fi
+
       - name: Display CI validation result
         run: |
           echo "Gitleaks secret scanning successful"
@@ -76,4 +220,9 @@ jobs:
           echo "Dependency installation successful"
           echo "Application syntax validation successful"
           echo "Automated API tests successful"
+          echo "Docker image build successful"
+          echo "Docker image metadata validation successful"
+          echo "Non-root execution verified"
+          echo "Container health validation successful"
+          echo "Graceful shutdown validation successful"
           echo "Continuous Integration validation completed"
