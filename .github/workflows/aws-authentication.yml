@@ -9,7 +9,7 @@ permissions:
 jobs:
   aws-authentication:
     name: Validate AWS and ECR Authentication
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     environment: mvp-deployment
     timeout-minutes: 10
