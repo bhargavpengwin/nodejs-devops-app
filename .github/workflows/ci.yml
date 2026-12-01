@@ -1,0 +1,55 @@
+name: Continuous Integration
+
+on:
+  push:
+    branches:
+      - develop
+      - 'feature/**'
+
+  pull_request:
+    branches:
+      - develop
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  application-validation:
+    name: Application Validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Verify runtime versions
+        run: |
+          node --version
+          npm --version
+
+      - name: Install application dependencies
+        run: npm ci
+
+      - name: Validate application syntax
+        run: npm run check
+
+      - name: Execute automated API tests
+        run: npm test
+
+      - name: Display CI validation result
+        run: |
+          echo "Dependency installation successful"
+          echo "Application syntax validation successful"
+          echo "Automated API tests successful"
+          echo "Continuous Integration validation completed"
