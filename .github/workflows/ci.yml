@@ -19,7 +19,7 @@ jobs:
   application-validation:
     name: Application Validation
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Checkout source code
@@ -34,6 +34,20 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_COMMENTS: "false"
           GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
+
+      - name: Trivy filesystem vulnerability scanning
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          scanners: 'vuln'
+          format: 'table'
+          severity: 'HIGH,CRITICAL'
+          exit-code: '1'
+          ignore-unfixed: false
+          timeout: '10m'
+          cache: 'true'
+          hide-progress: true
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -58,6 +72,7 @@ jobs:
       - name: Display CI validation result
         run: |
           echo "Gitleaks secret scanning successful"
+          echo "Trivy filesystem vulnerability scanning successful"
           echo "Dependency installation successful"
           echo "Application syntax validation successful"
           echo "Automated API tests successful"
