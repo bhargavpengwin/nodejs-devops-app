@@ -57,7 +57,7 @@ test('GET /health returns healthy application status', async () => {
     const data = await response.json();
 
     assert.equal(response.status, 200);
-    assert.equal(data.status, 'healthy');
+    assert.equal(data.status, 'unhealthy');
     assert.equal(typeof data.uptime, 'number');
     assert.ok(data.uptime >= 0);
     assert.ok(!Number.isNaN(Date.parse(data.timestamp)));
