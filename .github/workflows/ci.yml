@@ -19,7 +19,7 @@ jobs:
   application-validation:
     name: Application Validation
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
 
     steps:
       - name: Checkout source code
@@ -95,6 +95,58 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Trivy Docker image vulnerability scanning
+        id: trivy-image
+        uses: aquasecurity/trivy-action@v0.36.0
+        env:
+          TRIVY_IMAGE_SRC: docker
+        with:
+          scan-type: 'image'
+          image-ref: ${{ steps.image.outputs.tag }}
+          scanners: 'vuln'
+          vuln-type: 'os,library'
+          format: 'json'
+          output: 'trivy-image-report.json'
+          severity: 'HIGH,CRITICAL'
+          exit-code: '1'
+          ignore-unfixed: false
+          timeout: '10m'
+          skip-setup-trivy: true
+          cache: 'false'
+          hide-progress: true
+
+      - name: Display Trivy vulnerability details
+        if: always() && steps.trivy-image.outcome != 'skipped'
+        run: |
+          if [ -s trivy-image-report.json ]; then
+            jq -r '
+              ["PACKAGE", "CVE", "SEVERITY", "INSTALLED", "FIXED", "STATUS"],
+              (
+                .Results[]? |
+                .Vulnerabilities[]? |
+                [
+                  .PkgName,
+                  .VulnerabilityID,
+                  .Severity,
+                  .InstalledVersion,
+                  (.FixedVersion // "Not available"),
+                  (.Status // "Unknown")
+                ]
+              ) | @tsv
+            ' trivy-image-report.json
+          else
+            echo "Trivy report was not generated"
+          fi
+
+      - name: Upload Trivy vulnerability report
+        if: always() && steps.trivy-image.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-image-vulnerability-report
+          path: trivy-image-report.json
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Validate Docker image metadata
         env:
@@ -221,6 +273,7 @@ jobs:
           echo "Application syntax validation successful"
           echo "Automated API tests successful"
           echo "Docker image build successful"
+          echo "Trivy Docker image vulnerability scanning successful"
           echo "Docker image metadata validation successful"
           echo "Non-root execution verified"
           echo "Container health validation successful"
